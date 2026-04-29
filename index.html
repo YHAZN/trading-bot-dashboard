@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Quant Terminal — Trading Bot Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; font-family: 'IBM Plex Sans', system-ui, sans-serif; }
+  body { background: #050608; color: #e6e6e6; }
+  #root { height: 100vh; width: 100vw; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #2a2a2a; border-radius: 0; }
+  ::-webkit-scrollbar-thumb:hover { background: #3a3a3a; }
+  button { font-family: inherit; }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+  @keyframes flash {
+    0% { background-color: var(--flash); }
+    100% { background-color: transparent; }
+  }
+  .scanline {
+    position: relative;
+  }
+  .scanline::after {
+    content: '';
+    position: absolute; inset: 0;
+    background: repeating-linear-gradient(0deg, transparent 0, transparent 2px, rgba(255,255,255,0.012) 2px, rgba(255,255,255,0.012) 3px);
+    pointer-events: none;
+    z-index: 1;
+  }
+</style>
+<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<div id="root"></div>
+
+<script>
+// Supabase client
+window.supabase = window.supabase.createClient(
+  'https://uakuqcxhjqlqxduiuzvd.supabase.co',
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVha3VxY3hoanFscXhkdWl1enZkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzczMjY2OTQsImV4cCI6MjA5MjkwMjY5NH0.7hpzkUNNR3qwdYUPDnpFsAZpfx1Q57Shl8sTVDRJkEI'
+);
+</script>
+
+<script type="text/babel" src="tweaks-panel.jsx"></script>
+<script type="text/babel" src="market.jsx"></script>
+<script type="text/babel" src="bot.jsx"></script>
+<script type="text/babel" src="chart.jsx"></script>
+<script type="text/babel" src="panels.jsx"></script>
+<script type="text/babel" src="thinking.jsx"></script>
+<script type="text/babel" src="topbar.jsx"></script>
+
+<script type="text/babel">
+const TWEAK_DEFAULTS = {
+  "theme": "midnight",
+  "showCRT": false,
+  "compactMode": false
+};
+
+const THEMES = {
+  midnight: {
+    name: 'Midnight (modern dark)',
+    bg: '#0a0d12',
+    panel: '#0f1218',
+    header: '#13171f',
+    hover: '#171c25',
+    grid: '#1f2530',
+    fg: '#e8edf5',
+    fg2: '#b8c1cc',
+    dim: '#6a7280',
+    accent: '#22d3ee',
+    accentBg: 'rgba(34,211,238,0.10)',
+    up: '#10d68a',
+    down: '#ef4756',
+  },
+  bloomberg: {
+    name: 'Classic terminal (amber)',
+    bg: '#0a0a08',
+    panel: '#10100c',
+    header: '#15140e',
+    hover: '#1a1812',
+    grid: '#28251a',
+    fg: '#fff5d0',
+    fg2: '#e6d29a',
+    dim: '#7a6f4a',
+    accent: '#ffaa00',
+    accentBg: 'rgba(255,170,0,0.10)',
+    up: '#7fff5e',
+    down: '#ff4444',
+  },
+  matrix: {
+    name: 'Matrix (green-on-black)',
+    bg: '#000000',
+    panel: '#040a04',
+    header: '#0a1208',
+    hover: '#0d1a0d',
+    grid: '#143018',
+    fg: '#d0ffd0',
+    fg2: '#7ee87e',
+    dim: '#3d6b3d',
+    accent: '#00ff66',
+    accentBg: 'rgba(0,255,102,0.10)',
+    up: '#00ff66',
+    down: '#ff3355',
+  },
+};
+
+function App() {
+  const [tweaks, setTweak] = useTweaks(TWEAK_DEFAULTS);
+  const theme = THEMES[tweaks.theme] || THEMES.midnight;
+
+  const [symbol, setSymbol] = React.useState('BTC-USD');
+  const [strategy, setStrategy] = React.useState('momentum-v3');
+  const [botRunning, setBotRunning] = React.useState(true);
+
+  // Sync botRunning from bot_state.open_positions presence (real status)
+  const market = useMarket(symbol);
+  const bot = useBot(symbol, market.latest?.c, strategy);
+
+  // Keep botRunning in sync with real bot state
+  React.useEffect(() => {
+    if (bot && bot.stats) {
+      // bot is "running" if it has updated recently — track via thoughts
+      if (bot.thoughts && bot.thoughts.length > 0) {
+        const last = bot.thoughts[bot.thoughts.length - 1];
+        const age = Date.now() - (last.t || 0);
+        setBotRunning(age < 30000); // stale if no update in 30s
+      }
+    }
+  }, [bot.thoughts]);
+
+  async function toggleBot() {
+    if (botRunning) {
+      // Send STOP command to Supabase
+      await supabase.from('bot_state').update({ command: 'STOP' }).eq('id', 1);
+      setBotRunning(false);
+    } else {
+      // Clear command — user must restart PM2 manually or via API
+      await supabase.from('bot_state').update({ command: null }).eq('id', 1);
+    }
+  }
+
+  React.useEffect(() => {
+    document.body.style.background = theme.bg;
+    document.body.style.color = theme.fg;
+  }, [theme]);
+
+  return (
+    <div
+      className={tweaks.showCRT ? 'scanline' : ''}
+      style={{
+        height: '100vh', width: '100vw',
+        display: 'flex', flexDirection: 'column',
+        background: theme.bg, color: theme.fg,
+        fontFamily: '"IBM Plex Sans", system-ui, sans-serif',
+      }}
+    >
+      <TopBar
+        theme={theme}
+        symbol={symbol}
+        latest={market.latest}
+        change={market.change}
+        changePct={market.changePct}
+        cfg={market.cfg}
+        onPick={setSymbol}
+        strategy={strategy}
+        onStrategy={setStrategy}
+        botRunning={botRunning}
+        onToggle={toggleBot}
+      />
+
+      <div style={{
+        flex: 1, minHeight: 0, display: 'grid',
+        gridTemplateColumns: tweaks.compactMode ? '220px 1fr 280px' : '240px 1fr 320px',
+        gap: 1, background: theme.grid, padding: 1,
+      }}>
+        <div style={{ display: 'grid', gridTemplateRows: '1fr 1fr', gap: 1, background: theme.grid, minHeight: 0 }}>
+          <Watchlist theme={theme} current={symbol} onPick={setSymbol} />
+          <OrderBook theme={theme} orderbook={market.orderbook} latest={market.latest} />
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateRows: 'auto 1fr auto auto', gap: 1, background: theme.grid, minHeight: 0 }}>
+          <StatsStrip theme={theme} stats={bot.stats} />
+          <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 1, background: theme.grid, minHeight: 0 }}>
+            <Panel theme={theme} title={`CHART · ${symbol} · 1m`} badge="LIVE">
+              <div style={{ width: '100%', height: '100%', minHeight: 0 }}>
+                <Chart
+                  candles={market.candles}
+                  trades={bot.trades.slice(0, 8).filter(t => t.symbol === symbol)}
+                  theme={theme}
+                  symbol={symbol}
+                />
+              </div>
+            </Panel>
+            <ThinkingStream theme={theme} thoughts={bot.thoughts} reasoning={bot.reasoning} />
+          </div>
+          <div style={{ height: 130 }}>
+            <OpenPositions theme={theme} positions={bot.openPos} />
+          </div>
+          <div style={{ height: 200 }}>
+            <RecentTrades theme={theme} trades={bot.trades} />
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateRows: 'auto auto 1fr', gap: 1, background: theme.grid, minHeight: 0 }}>
+          <EquityCurve theme={theme} equity={bot.equity} stats={bot.stats} />
+          <RiskMetrics theme={theme} stats={bot.stats} equity={bot.equity} />
+          <NewsFeed theme={theme} />
+        </div>
+      </div>
+
+      <div style={{
+        flexShrink: 0, display: 'flex', alignItems: 'center', gap: 16,
+        padding: '4px 14px', background: theme.panel, borderTop: `1px solid ${theme.grid}`,
+        fontFamily: '"JetBrains Mono", monospace', fontSize: 9, color: theme.dim,
+        letterSpacing: '0.05em',
+      }}>
+        <span style={{ color: theme.up }}>● CONNECTED</span>
+        <span>WS://stream.exchange.io</span>
+        <span>FEED: REAL-TIME</span>
+        <span>STRATEGY: {window.STRATEGIES[strategy].name}</span>
+        <span style={{ marginLeft: 'auto' }}>F1 HELP · F2 ORDER · F3 CHART · ESC HALT</span>
+      </div>
+
+      <TweaksPanel title="Tweaks">
+        <TweakSection title="Theme">
+          <TweakSelect
+            label="Color scheme"
+            value={tweaks.theme}
+            onChange={v => setTweak('theme', v)}
+            options={Object.entries(THEMES).map(([k, v]) => ({ value: k, label: v.name }))}
+          />
+          <TweakToggle
+            label="CRT scanlines"
+            value={tweaks.showCRT}
+            onChange={v => setTweak('showCRT', v)}
+          />
+          <TweakToggle
+            label="Compact layout"
+            value={tweaks.compactMode}
+            onChange={v => setTweak('compactMode', v)}
+          />
+        </TweakSection>
+        <TweakSection title="Symbol">
+          <TweakSelect
+            label="Active asset"
+            value={symbol}
+            onChange={setSymbol}
+            options={Object.keys(window.SYMBOLS).map(s => ({ value: s, label: `${s} · ${window.SYMBOLS[s].name}` }))}
+          />
+        </TweakSection>
+        <TweakSection title="Bot">
+          <TweakSelect
+            label="Strategy"
+            value={strategy}
+            onChange={setStrategy}
+            options={Object.entries(window.STRATEGIES).map(([k, v]) => ({ value: k, label: v.name }))}
+          />
+          <TweakToggle
+            label="Bot running"
+            value={botRunning}
+            onChange={v => { if (!v) { supabase.from('bot_state').update({ command: 'STOP' }).eq('id', 1); } setBotRunning(v); }}
+          />
+        </TweakSection>
+      </TweaksPanel>
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+</script>
+</body>
+</html>
